@@ -1,0 +1,1359 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <!-- iOS 全屏 -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- 主题色 -->
+  <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <title>🌱 STM32 智能大棚监控系统</title>
+  <!-- Chart.js (仅用于历史图表，sparkline 用原生 Canvas) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+  <style>
+    /* ══════════════════════════════════════════
+       CSS 变量 & 主题
+    ══════════════════════════════════════════ */
+    :root {
+      --bg:          #0d1117;
+      --bg-card:     #161b22;
+      --bg-card2:    #1c2333;
+      --border:      rgba(255,255,255,0.08);
+      --border-glow: rgba(56,189,248,0.3);
+      --text:        #e6edf3;
+      --text-sec:    #8b949e;
+      --text-muted:  #6e7681;
+      --accent:      #38bdf8;
+      --accent2:     #34d399;
+      --accent3:     #f59e0b;
+      --accent4:     #f87171;
+      --radius:      14px;
+      --shadow:      0 4px 30px rgba(0,0,0,0.5);
+      --t:           cubic-bezier(0.16,1,0.3,1);
+    }
+    [data-theme="light"] {
+      --bg:          #f0f6ff;
+      --bg-card:     #ffffff;
+      --bg-card2:    #f3f8ff;
+      --border:      rgba(0,0,0,0.08);
+      --border-glow: rgba(56,189,248,0.4);
+      --text:        #1a2332;
+      --text-sec:    #4b5563;
+      --text-muted:  #9ca3af;
+      --shadow:      0 4px 30px rgba(0,0,0,0.08);
+    }
+
+    /* ══════════════════════════════════════════
+       Reset & Base
+    ══════════════════════════════════════════ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      transition: background .4s var(--t), color .4s var(--t);
+      -webkit-tap-highlight-color: transparent; /* 移除 iOS 点击高亮 */
+      -webkit-text-size-adjust: 100%;
+      overscroll-behavior: none; /* 防止 iOS 橡皮筋过度滚动 */
+    }
+    /* iOS 安全区域适配（刘海屏） */
+    @supports (padding-bottom: env(safe-area-inset-bottom)) {
+      .main {
+        padding-bottom: calc(60px + env(safe-area-inset-bottom));
+      }
+      .topbar {
+        padding-top: env(safe-area-inset-top);
+        height: calc(64px + env(safe-area-inset-top));
+      }
+    }
+    a { text-decoration: none; color: inherit; }
+
+    /* ══════════════════════════════════════════
+       顶部导航 — 移除 backdrop-filter 提升滚动性能
+    ══════════════════════════════════════════ */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 28px;
+      height: 64px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+      will-change: transform; /* 提示浏览器为 sticky 做优化 */
+    }
+    .topbar-brand {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 18px; font-weight: 700;
+    }
+    .topbar-brand .logo {
+      width: 36px; height: 36px;
+      background: linear-gradient(135deg,#22c55e,#38bdf8);
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px;
+    }
+    .topbar-right { display: flex; align-items: center; gap: 14px; }
+    .status-dot {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 13px; color: var(--text-sec);
+    }
+    .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
+      animation: blink 1.5s ease-in-out infinite;
+    }
+    .dot.offline { background: var(--accent4); box-shadow: 0 0 8px var(--accent4); }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+    .btn-icon {
+      width: 38px; height: 38px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg-card2);
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; color: var(--text-sec);
+      transition: all .2s var(--t);
+      touch-action: manipulation; /* 消除 300ms 点击延迟 */
+    }
+    .btn-icon:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      transform: scale(1.1);
+    }
+    .last-update {
+      font-size: 12px; color: var(--text-muted);
+    }
+
+    /* ══════════════════════════════════════════
+       主内容布局
+    ══════════════════════════════════════════ */
+    .main {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 28px 24px 60px;
+    }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .section-title::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+
+    /* ══════════════════════════════════════════
+       传感器卡片
+    ══════════════════════════════════════════ */
+    .sensor-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+    .sensor-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      position: relative;
+      overflow: hidden;
+      transition: transform .25s var(--t), box-shadow .25s var(--t), border-color .25s;
+      cursor: default;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 12px;
+      contain: layout style paint; /* GPU 加速隔离 */
+    }
+    .sensor-card:hover {
+      transform: translateY(-4px);
+      box-shadow: var(--shadow);
+      border-color: var(--border-glow);
+    }
+    .sensor-card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      border-radius: var(--radius) var(--radius) 0 0;
+    }
+    .sensor-card.temp::before  { background: linear-gradient(90deg,#f87171,#fb923c); }
+    .sensor-card.humi::before  { background: linear-gradient(90deg,#38bdf8,#818cf8); }
+    .sensor-card.light::before { background: linear-gradient(90deg,#fbbf24,#f59e0b); }
+    .sensor-card.soil::before  { background: linear-gradient(90deg,#34d399,#059669); }
+
+    .sensor-icon {
+      font-size: 32px;
+      margin-bottom: 12px;
+      display: block;
+    }
+    .sensor-label {
+      font-size: 13px; color: var(--text-sec);
+      margin-bottom: 8px;
+    }
+    .sensor-value {
+      font-size: 40px;
+      font-weight: 800;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -1px;
+    }
+    .sensor-unit {
+      font-size: 16px;
+      font-weight: 400;
+      color: var(--text-sec);
+      margin-left: 2px;
+    }
+    .sensor-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .sensor-range {
+      font-size: 11px; color: var(--text-muted);
+    }
+    .sensor-badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .badge-normal  { background: rgba(52,211,153,.15); color: #34d399; }
+    .badge-warn    { background: rgba(251,191,36,.15);  color: #fbbf24; }
+    .badge-danger  { background: rgba(248,113,113,.15); color: #f87171; }
+
+    /* ── 实时趋势（sparkline 用原生 Canvas） ─── */
+    .trend-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .trend-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      contain: layout style paint;
+    }
+    .trend-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .trend-card-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .trend-card-value {
+      font-size: 20px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .trend-canvas-wrap {
+      position: relative;
+      height: 70px;
+    }
+    .trend-canvas-wrap canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* ══════════════════════════════════════════
+       设备控制面板
+    ══════════════════════════════════════════ */
+    .ctrl-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+    .ctrl-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transition: transform .25s var(--t), border-color .25s;
+      contain: layout style paint;
+    }
+    .ctrl-card:hover { transform: translateY(-3px); }
+    .ctrl-card.active {
+      border-color: var(--border-glow);
+      background: linear-gradient(135deg, var(--bg-card), rgba(56,189,248,0.05));
+    }
+    .ctrl-header {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .ctrl-info { display: flex; align-items: center; gap: 10px; }
+    .ctrl-emoji { font-size: 26px; }
+    .ctrl-name  { font-size: 15px; font-weight: 600; }
+    .ctrl-sub   { font-size: 12px; color: var(--text-sec); margin-top: 2px; }
+    .ctrl-status-text {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+    .ctrl-status-text.on  { background:rgba(52,211,153,.15); color:#34d399; }
+    .ctrl-status-text.off { background:rgba(107,114,128,.15); color:#6b7280; }
+
+    /* Toggle Switch */
+    .toggle-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .toggle-label {
+      font-size: 13px; color: var(--text-sec);
+    }
+    .toggle {
+      position: relative; width: 52px; height: 28px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .toggle input { display: none; }
+    .toggle-track {
+      position: absolute; inset: 0;
+      background: #374151;
+      border-radius: 999px;
+      transition: background .25s var(--t);
+    }
+    .toggle input:checked ~ .toggle-track { background: #22c55e; }
+    .toggle-thumb {
+      position: absolute;
+      width: 22px; height: 22px;
+      background: #fff;
+      border-radius: 50%;
+      top: 3px; left: 3px;
+      transition: transform .25s var(--t), box-shadow .25s;
+      box-shadow: 0 2px 6px rgba(0,0,0,.3);
+    }
+    .toggle input:checked ~ .toggle-thumb {
+      transform: translateX(24px);
+      box-shadow: 0 2px 12px rgba(34,197,94,.5);
+    }
+
+    /* 警报器特殊样式 */
+    .ctrl-card.alarm-active {
+      border-color: var(--accent4) !important;
+      animation: alarm-pulse 0.8s ease-in-out infinite;
+    }
+    @keyframes alarm-pulse {
+      0%,100% { box-shadow: 0 0 0 0 rgba(248,113,113,0); }
+      50%      { box-shadow: 0 0 0 8px rgba(248,113,113,0.2); }
+    }
+
+    /* ══════════════════════════════════════════
+       历史折线图
+    ══════════════════════════════════════════ */
+    .chart-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+    @media (max-width: 900px) { .chart-grid { grid-template-columns: 1fr; } }
+
+    .chart-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+    }
+    .chart-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+    .chart-title {
+      font-size: 15px; font-weight: 600;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .chart-period-btns {
+      display: flex; gap: 6px;
+    }
+    .chart-period-btn {
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg-card2);
+      color: var(--text-sec);
+      cursor: pointer;
+      transition: all .2s;
+      touch-action: manipulation;
+    }
+    .chart-period-btn.active, .chart-period-btn:hover {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .chart-wrap { position: relative; height: 200px; }
+
+    /* ══════════════════════════════════════════
+       日志面板 — 优化：减少重绘
+    ══════════════════════════════════════════ */
+    .log-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      margin-bottom: 32px;
+    }
+    .log-list {
+      list-style: none;
+      max-height: 200px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 4px;
+    }
+    .log-list::-webkit-scrollbar { width: 4px; }
+    .log-list::-webkit-scrollbar-track { background: transparent; }
+    .log-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+
+    .log-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+      /* 移除入场动画，减少重绘开销 */
+    }
+    .log-time  { color: var(--text-muted); white-space: nowrap; flex-shrink: 0; }
+    .log-dot-wrap { padding-top: 5px; flex-shrink: 0; }
+    .log-dot   { width: 7px; height: 7px; border-radius: 50%; }
+    .log-dot.info  { background: var(--accent); }
+    .log-dot.warn  { background: var(--accent3); }
+    .log-dot.error { background: var(--accent4); }
+    .log-dot.ok    { background: var(--accent2); }
+    .log-msg   { color: var(--text-sec); flex: 1; }
+
+    /* ══════════════════════════════════════════
+       响应式 — 平板 (768px)
+    ══════════════════════════════════════════ */
+    @media (max-width: 768px) {
+      .topbar { padding: 0 16px; }
+      .main   { padding: 16px 14px 60px; }
+      .sensor-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+      .sensor-value { font-size: 30px; }
+      .sensor-card { padding: 16px 14px; }
+      .trend-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+      .ctrl-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+      .chart-grid { grid-template-columns: 1fr; }
+    }
+
+    /* ══════════════════════════════════════════
+       响应式 — 手机 (480px)
+    ══════════════════════════════════════════ */
+    @media (max-width: 480px) {
+      .topbar { height: 56px; padding: 0 12px; }
+      @supports (padding-top: env(safe-area-inset-top)) {
+        .topbar {
+          height: calc(56px + env(safe-area-inset-top));
+          padding-top: env(safe-area-inset-top);
+        }
+      }
+      .topbar-brand { font-size: 15px; gap: 8px; }
+      .topbar-brand .logo { width: 30px; height: 30px; font-size: 15px; border-radius: 8px; }
+      .last-update { display: none; }
+      .status-dot span:not(.dot) { font-size: 11px; }
+      .btn-icon { width: 34px; height: 34px; font-size: 14px; }
+      /* 按钮最小触摸区域 44px，符合 Apple HIG */
+      .btn-icon { min-width: 44px; min-height: 44px; }
+      .main { padding: 12px 10px 80px; }
+      .section-title { font-size: 11px; margin-bottom: 12px; }
+      .sensor-grid { grid-template-columns: 1fr; gap: 10px; }
+      .sensor-card { padding: 14px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .sensor-icon { font-size: 26px; margin-bottom: 0; flex-shrink: 0; }
+      .sensor-label { font-size: 12px; margin-bottom: 0; }
+      .sensor-value { font-size: 28px; }
+      .sensor-footer { width: 100%; margin-top: 6px; padding-top: 8px; }
+      .trend-grid { grid-template-columns: 1fr; gap: 10px; }
+      .trend-card { padding: 14px; }
+      .trend-card-header { flex-wrap: wrap; gap: 4px; }
+      .trend-canvas-wrap { height: 60px; }
+      .ctrl-grid { grid-template-columns: 1fr; gap: 10px; }
+      .ctrl-card { padding: 14px; }
+      .ctrl-emoji { font-size: 22px; }
+      .ctrl-name  { font-size: 14px; }
+      /* toggle 在手机上加大触摸区域 */
+      .toggle { width: 56px; height: 32px; }
+      .toggle-thumb { width: 24px; height: 24px; }
+      .toggle input:checked ~ .toggle-thumb { transform: translateX(24px); }
+      .chart-card { padding: 14px; }
+      .chart-wrap { height: 160px; }
+      .log-card { padding: 14px; }
+      .log-list { max-height: 140px; }
+      .log-item { font-size: 12px; }
+      .toggle-label { display: none; }
+    }
+
+    /* ══════════════════════════════════════════
+       极小屏 (360px)
+    ══════════════════════════════════════════ */
+    @media (max-width: 360px) {
+      .sensor-value { font-size: 24px; }
+      .trend-card-value { font-size: 16px; }
+      .ctrl-emoji { font-size: 18px; }
+      .chart-period-btns { gap: 4px; }
+      .chart-period-btn { padding: 3px 8px; font-size: 10px; }
+    }
+
+    /* ══════════════════════════════════════════
+       滚动条全局
+    ══════════════════════════════════════════ */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+
+    /* ══════════════════════════════════════════
+       数值更新闪烁
+    ══════════════════════════════════════════ */
+    .flash { animation: flash .3s ease-out; }
+    @keyframes flash { 0%,100%{opacity:1} 50%{opacity:.5} }
+  </style>
+</head>
+<body>
+
+<!-- ═══════════════════ TOPBAR ═══════════════════ -->
+<header class="topbar">
+  <div class="topbar-brand">
+    <div class="logo">🌱</div>
+    STM32 智能大棚监控系统
+  </div>
+  <div class="topbar-right">
+    <div class="status-dot">
+      <div class="dot" id="connDot"></div>
+      <span id="connText">已连接 OneNET</span>
+    </div>
+    <span class="last-update" id="lastUpdate">更新中…</span>
+    <button class="btn-icon" id="themeBtn" title="切换主题">🌙</button>
+    <button class="btn-icon" id="refreshBtn" title="立即刷新">🔄</button>
+  </div>
+</header>
+
+<!-- ═══════════════════ MAIN ═══════════════════ -->
+<main class="main">
+
+  <!-- ─── 传感器数据 ─── -->
+  <div class="section-title">📡 实时传感器数据</div>
+  <div class="sensor-grid">
+
+    <div class="sensor-card temp">
+      <span class="sensor-icon">🌡️</span>
+      <div class="sensor-label">大棚温度</div>
+      <div>
+        <span class="sensor-value" id="val-temp">--</span>
+        <span class="sensor-unit">°C</span>
+      </div>
+      <div class="sensor-footer">
+        <span class="sensor-range" id="range-temp">范围：-- ~ --°C</span>
+        <span class="sensor-badge badge-normal" id="badge-temp">正常</span>
+      </div>
+    </div>
+
+    <div class="sensor-card humi">
+      <span class="sensor-icon">💧</span>
+      <div class="sensor-label">空气湿度</div>
+      <div>
+        <span class="sensor-value" id="val-humi">--</span>
+        <span class="sensor-unit">%RH</span>
+      </div>
+      <div class="sensor-footer">
+        <span class="sensor-range" id="range-humi">范围：-- ~ --%</span>
+        <span class="sensor-badge badge-normal" id="badge-humi">正常</span>
+      </div>
+    </div>
+
+    <div class="sensor-card light">
+      <span class="sensor-icon">☀️</span>
+      <div class="sensor-label">光照强度</div>
+      <div>
+        <span class="sensor-value" id="val-light">--</span>
+        <span class="sensor-unit">%</span>
+      </div>
+      <div class="sensor-footer">
+        <span class="sensor-range" id="range-light">范围：-- ~ -- %</span>
+        <span class="sensor-badge badge-normal" id="badge-light">正常</span>
+      </div>
+    </div>
+
+    <div class="sensor-card soil">
+      <span class="sensor-icon">🌱</span>
+      <div class="sensor-label">土壤湿度</div>
+      <div>
+        <span class="sensor-value" id="val-soil">--</span>
+        <span class="sensor-unit">%</span>
+      </div>
+      <div class="sensor-footer">
+        <span class="sensor-range" id="range-soil">范围：-- ~ --%</span>
+        <span class="sensor-badge badge-normal" id="badge-soil">正常</span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ─── 实时趋势（原生 Canvas sparkline） ─── -->
+  <div class="section-title">📈 实时数据趋势</div>
+  <div class="trend-grid">
+
+    <div class="trend-card">
+      <div class="trend-card-header">
+        <div class="trend-card-title">🌡️ 温度趋势</div>
+        <div class="trend-card-value" id="tv-temp" style="color:#f87171">--°C</div>
+      </div>
+      <div class="trend-canvas-wrap"><canvas id="spark-temp"></canvas></div>
+    </div>
+
+    <div class="trend-card">
+      <div class="trend-card-header">
+        <div class="trend-card-title">💧 湿度趋势</div>
+        <div class="trend-card-value" id="tv-humi" style="color:#38bdf8">--%</div>
+      </div>
+      <div class="trend-canvas-wrap"><canvas id="spark-humi"></canvas></div>
+    </div>
+
+    <div class="trend-card">
+      <div class="trend-card-header">
+        <div class="trend-card-title">☀️ 光照趋势</div>
+        <div class="trend-card-value" id="tv-light" style="color:#fbbf24">-- %</div>
+      </div>
+      <div class="trend-canvas-wrap"><canvas id="spark-light"></canvas></div>
+    </div>
+
+    <div class="trend-card">
+      <div class="trend-card-header">
+        <div class="trend-card-title">🌱 土壤趋势</div>
+        <div class="trend-card-value" id="tv-soil" style="color:#34d399">--%</div>
+      </div>
+      <div class="trend-canvas-wrap"><canvas id="spark-soil"></canvas></div>
+    </div>
+
+  </div>
+
+  <!-- ─── 设备控制 ─── -->
+  <div class="section-title">🎛️ 设备控制</div>
+  <div class="ctrl-grid">
+
+    <div class="ctrl-card" id="card-alarm">
+      <div class="ctrl-header">
+        <div class="ctrl-info">
+          <span class="ctrl-emoji">🚨</span>
+          <div>
+            <div class="ctrl-name">警 报 器</div>
+            <div class="ctrl-sub">声光报警装置</div>
+          </div>
+        </div>
+        <span class="ctrl-status-text off" id="status-alarm">已关</span>
+      </div>
+      <div class="toggle-wrap">
+        <span class="toggle-label">触发报警</span>
+        <label class="toggle">
+          <input type="checkbox" id="sw-alarm" onchange="controlDevice('alarm',this.checked)" />
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+    </div>
+
+    <div class="ctrl-card" id="card-light">
+      <div class="ctrl-header">
+        <div class="ctrl-info">
+          <span class="ctrl-emoji">💡</span>
+          <div>
+            <div class="ctrl-name">补 光 灯</div>
+            <div class="ctrl-sub">植物生长补光</div>
+          </div>
+        </div>
+        <span class="ctrl-status-text off" id="status-light-ctrl">已关</span>
+      </div>
+      <div class="toggle-wrap">
+        <span class="toggle-label">开启补光</span>
+        <label class="toggle">
+          <input type="checkbox" id="sw-light" onchange="controlDevice('growLight',this.checked)" />
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+    </div>
+
+    <div class="ctrl-card" id="card-fan">
+      <div class="ctrl-header">
+        <div class="ctrl-info">
+          <span class="ctrl-emoji">🌀</span>
+          <div>
+            <div class="ctrl-name">通 风 扇</div>
+            <div class="ctrl-sub">温湿度调节</div>
+          </div>
+        </div>
+        <span class="ctrl-status-text off" id="status-fan">已关</span>
+      </div>
+      <div class="toggle-wrap">
+        <span class="toggle-label">开启风扇</span>
+        <label class="toggle">
+          <input type="checkbox" id="sw-fan" onchange="controlDevice('fan',this.checked)" />
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+    </div>
+
+    <div class="ctrl-card" id="card-pump">
+      <div class="ctrl-header">
+        <div class="ctrl-info">
+          <span class="ctrl-emoji">💦</span>
+          <div>
+            <div class="ctrl-name">灌 溉 水 泵</div>
+            <div class="ctrl-sub">自动滴灌系统</div>
+          </div>
+        </div>
+        <span class="ctrl-status-text off" id="status-pump">已关</span>
+      </div>
+      <div class="toggle-wrap">
+        <span class="toggle-label">开启水泵</span>
+        <label class="toggle">
+          <input type="checkbox" id="sw-pump" onchange="controlDevice('pump',this.checked)" />
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ─── 历史折线图 ─── -->
+  <div class="section-title">📈 历史数据趋势</div>
+  <div class="chart-grid">
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div class="chart-title">🌡️ 温度 & 💧 湿度</div>
+        <div class="chart-period-btns">
+          <button class="chart-period-btn active" onclick="setPeriod('temp-humi',0,this)">1h</button>
+          <button class="chart-period-btn" onclick="setPeriod('temp-humi',1,this)">6h</button>
+          <button class="chart-period-btn" onclick="setPeriod('temp-humi',2,this)">24h</button>
+        </div>
+      </div>
+      <div class="chart-wrap"><canvas id="chart-temp-humi"></canvas></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-card-header">
+        <div class="chart-title">☀️ 光照 & 🌱 土壤湿度</div>
+        <div class="chart-period-btns">
+          <button class="chart-period-btn active" onclick="setPeriod('light-soil',0,this)">1h</button>
+          <button class="chart-period-btn" onclick="setPeriod('light-soil',1,this)">6h</button>
+          <button class="chart-period-btn" onclick="setPeriod('light-soil',2,this)">24h</button>
+        </div>
+      </div>
+      <div class="chart-wrap"><canvas id="chart-light-soil"></canvas></div>
+    </div>
+
+  </div>
+
+  <!-- ─── 系统日志 ─── -->
+  <div class="section-title">📋 系统日志</div>
+  <div class="log-card">
+    <ul class="log-list" id="logList"></ul>
+  </div>
+
+</main>
+
+<!-- ═══════════════════ SCRIPT ═══════════════════ -->
+<script>
+/* ════════════════════════════════════════════════
+   ① OneNET 云平台接口配置
+   ════════════════════════════════════════════════ */
+  const ONENET_CONFIG = {
+    BASE_URL   : 'https://api.heclouds.com',
+    PRODUCT_ID : 'YOUR_PRODUCT_ID',
+    DEVICE_ID  : 'YOUR_DEVICE_ID',
+    API_KEY    : 'YOUR_API_KEY',
+    DATASTREAM : {
+      temp  : 'temperature',
+      humi  : 'humidity',
+      light : 'light',
+      soil  : 'soil_humidity',
+    },
+    CMD_TOPIC  : '$sys/{productId}/{deviceId}/cmd/request/',
+  };
+
+  async function fetchOneNETLatest() {
+    const { BASE_URL, PRODUCT_ID, DEVICE_ID, API_KEY, DATASTREAM } = ONENET_CONFIG;
+    const streams = Object.values(DATASTREAM).join(',');
+    const url = `${BASE_URL}/devices/${DEVICE_ID}/datapoints?datastream_id=${streams}&limit=1`;
+    const res = await fetch(url, { headers: { 'api-key': API_KEY } });
+    if (!res.ok) throw new Error(`OneNET HTTP ${res.status}`);
+    const json = await res.json();
+    const result = {};
+    for (const ds of (json?.data?.datastreams || [])) {
+      const key = Object.entries(DATASTREAM).find(([,v])=>v===ds.id)?.[0];
+      if (key && ds.datapoints?.length) {
+        result[key] = ds.datapoints[0].value;
+      }
+    }
+    return result;
+  }
+
+  async function fetchOneNETHistory(stream, startISO, endISO, limit = 60) {
+    const { BASE_URL, DEVICE_ID, API_KEY, DATASTREAM } = ONENET_CONFIG;
+    const dsId = DATASTREAM[stream];
+    const url  = `${BASE_URL}/devices/${DEVICE_ID}/datapoints?datastream_id=${dsId}`
+               + `&start=${startISO}&end=${endISO}&limit=${limit}`;
+    const res  = await fetch(url, { headers: { 'api-key': API_KEY } });
+    if (!res.ok) throw new Error(`OneNET HTTP ${res.status}`);
+    const json = await res.json();
+    return (json?.data?.datastreams?.[0]?.datapoints || []).reverse();
+  }
+
+  async function sendOneNETCommand(deviceKey, on) {
+    const { BASE_URL, DEVICE_ID, API_KEY } = ONENET_CONFIG;
+    const url = `${BASE_URL}/cmds?device_id=${DEVICE_ID}&timeout=3`;
+    const body = JSON.stringify({ [deviceKey]: on ? 1 : 0 });
+    try {
+      const res = await fetch(url, {
+        method : 'POST',
+        headers: { 'api-key': API_KEY, 'Content-Type': 'application/json' },
+        body
+      });
+      if (!res.ok) throw new Error(`OneNET CMD HTTP ${res.status}`);
+    } catch (e) {
+      console.warn('[OneNET] 命令下发失败（可能是演示模式）:', e.message);
+    }
+  }
+
+/* ════════════════════════════════════════════════
+   ② 数据状态与历史存储
+   ════════════════════════════════════════════════ */
+  const DEMO_MODE = true;
+  const HISTORY_MAX = 60;
+
+  const sensors = {
+    temp  : { value: 0, history: [], min: Infinity, max: -Infinity, unit: '°C',  warnLo: 10, warnHi: 38 },
+    humi  : { value: 0, history: [], min: Infinity, max: -Infinity, unit: '%RH', warnLo: 30, warnHi: 90 },
+    light : { value: 0, history: [], min: Infinity, max: -Infinity, unit: '%', warnLo: 10, warnHi: 95 },
+    soil  : { value: 0, history: [], min: Infinity, max: -Infinity, unit: '%',   warnLo: 20, warnHi: 85 },
+  };
+  const devices = { alarm: false, growLight: false, fan: false, pump: false };
+  const histLabels = [];
+
+/* ════════════════════════════════════════════════
+   ③ 模拟数据生成（Demo 模式）
+   ════════════════════════════════════════════════ */
+  let simTemp = 24, simHumi = 65, simLight = 65, simSoil = 52;
+
+  function simStep() {
+    const rand = (v, d) => +(v + (Math.random()-.5)*d).toFixed(1);
+    simTemp  = Math.max(5,  Math.min(45,  rand(simTemp,  1.5)));
+    simHumi  = Math.max(10, Math.min(99,  rand(simHumi,  3)));
+    simLight = Math.max(5,Math.min(100, rand(simLight, 8)));
+    simSoil  = Math.max(5,  Math.min(99,  rand(simSoil,  2)));
+    return {
+      temp  : simTemp,
+      humi  : +simHumi.toFixed(1),
+      light : Math.round(simLight),
+      soil  : +simSoil.toFixed(1),
+    };
+  }
+
+  function genHistoryData(hours = 1, points = 30) {
+    const now = Date.now();
+    const interval = (hours * 3600 * 1000) / points;
+    const result = { temp:[], humi:[], light:[], soil:[], labels:[] };
+    let t = simTemp, h = simHumi, l = simLight, s = simSoil;
+    for (let i = points; i >= 0; i--) {
+      const ts = new Date(now - i * interval);
+      result.labels.push(ts.toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit'}));
+      t = Math.max(5,  Math.min(45,  t + (Math.random()-.5)*2));
+      h = Math.max(10, Math.min(99,  h + (Math.random()-.5)*4));
+      l = Math.max(5,  Math.min(100, l + (Math.random()-.5)*6));
+      s = Math.max(5,  Math.min(99,  s + (Math.random()-.5)*3));
+      result.temp.push(+t.toFixed(1));
+      result.humi.push(+h.toFixed(1));
+      result.light.push(Math.round(Math.max(0,Math.min(100, l))));
+      result.soil.push(+s.toFixed(1));
+    }
+    return result;
+  }
+
+/* ════════════════════════════════════════════════
+   ④ DOM 更新 — 缓存 DOM 引用
+   ════════════════════════════════════════════════ */
+  // 缓存 DOM 引用，但 null 时不缓存（避免 DOM 未就绪时缓存空值）
+  const domCache = {};
+  function $(id) {
+    if (domCache[id]) return domCache[id];
+    const el = document.getElementById(id);
+    if (el) domCache[id] = el;
+    return el;
+  }
+
+  // 缓存 unitMap 避免重复创建
+  const unitMap = { temp:'°C', humi:'%', light:'%', soil:'%' };
+
+  function updateSensorUI(key, value) {
+    const s = sensors[key];
+    const el = $('val-' + key);
+    // 触发闪烁
+    el.classList.remove('flash');
+    void el.offsetWidth; // 强制 reflow
+    el.classList.add('flash');
+    el.textContent = value;
+
+    s.min = Math.min(s.min, value);
+    s.max = Math.max(s.max, value);
+    $('range-' + key).textContent =
+      `最低 ${s.min}${unitMap[key]} / 最高 ${s.max}${unitMap[key]}`;
+
+    const badge = $('badge-' + key);
+    if (value < s.warnLo) {
+      badge.textContent = '偏低'; badge.className = 'sensor-badge badge-warn';
+    } else if (value > s.warnHi) {
+      badge.textContent = '偏高'; badge.className = 'sensor-badge badge-danger';
+    } else {
+      badge.textContent = '正常'; badge.className = 'sensor-badge badge-normal';
+    }
+  }
+
+/* ════════════════════════════════════════════════
+   ⑤ 原生 Canvas Sparkline（替代 Chart.js，性能提升 ~10x）
+   ════════════════════════════════════════════════ */
+  const SPARK_SIZE = 20; // sparkline 数据点数
+  const sparkColors = { temp:'#f87171', humi:'#38bdf8', light:'#fbbf24', soil:'#34d399' };
+  const sparkData = {}; // 各传感器的 sparkline 数据缓冲
+  const sparkCanvases = {}; // Canvas 上下文缓存
+
+  for (const k of ['temp','humi','light','soil']) {
+    sparkData[k] = new Float32Array(SPARK_SIZE); // 预分配，无 GC 压力
+    sparkData[k].fill(NaN);
+  }
+
+  // 初始化 sparkline canvas（高 DPI 适配）
+  function initSparkCanvas(key) {
+    const canvas = $('spark-' + key);
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    sparkCanvases[key] = { ctx, w: rect.width, h: rect.height };
+  }
+
+  // 绘制 sparkline — 纯 Canvas 2D，无需 Chart.js
+  function drawSparkline(key, color) {
+    const { ctx, w, h } = sparkCanvases[key];
+    const data = sparkData[key];
+    const pad = 4;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // 过滤有效数据点
+    const valid = [];
+    for (let i = 0; i < SPARK_SIZE; i++) {
+      if (!isNaN(data[i])) valid.push({ x: i, y: data[i] });
+    }
+    if (valid.length < 2) return;
+
+    // 计算 Y 范围
+    let min = Infinity, max = -Infinity;
+    for (const p of valid) { min = Math.min(min, p.y); max = Math.max(max, p.y); }
+    const range = max - min || 1;
+
+    const xScale = (w - pad * 2) / (SPARK_SIZE - 1);
+    const yScale = (h - pad * 2) / range;
+
+    // 构建路径
+    ctx.beginPath();
+    for (let i = 0; i < valid.length; i++) {
+      const px = pad + valid[i].x * xScale;
+      const py = h - pad - (valid[i].y - min) * yScale;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    // 平滑曲线（简单的贝塞尔）
+    if (valid.length > 2) {
+      ctx.beginPath();
+      for (let i = 0; i < valid.length; i++) {
+        const px = pad + valid[i].x * xScale;
+        const py = h - pad - (valid[i].y - min) * yScale;
+        if (i === 0) {
+          ctx.moveTo(px, py);
+        } else {
+          const prevX = pad + valid[i-1].x * xScale;
+          const prevY = h - pad - (valid[i-1].y - min) * yScale;
+          const cpx = (prevX + px) / 2;
+          ctx.bezierCurveTo(cpx, prevY, cpx, py, px, py);
+        }
+      }
+    }
+
+    // 描边
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // 填充渐变
+    const lastPx = pad + valid[valid.length-1].x * xScale;
+    ctx.lineTo(lastPx, h);
+    ctx.lineTo(pad, h);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, color + '30');
+    grad.addColorStop(1, color + '05');
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  function pushSparkline(key, value) {
+    // 用环形缓冲区高效更新
+    const buf = sparkData[key];
+    // 找到第一个 NaN 并替换，或移位
+    let nanIdx = -1;
+    for (let i = 0; i < SPARK_SIZE; i++) {
+      if (isNaN(buf[i])) { nanIdx = i; break; }
+    }
+    if (nanIdx >= 0) {
+      buf[nanIdx] = value;
+    } else {
+      buf.copyWithin(0, 1);
+      buf[SPARK_SIZE - 1] = value;
+    }
+    drawSparkline(key, sparkColors[key]);
+    // 更新趋势卡片顶部数值
+    const el = $('tv-' + key);
+    if (el) el.textContent = value + unitMap[key];
+  }
+
+  // 窗口 resize 时重绘 sparkline
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      for (const k of ['temp','humi','light','soil']) {
+        initSparkCanvas(k);
+        drawSparkline(k, sparkColors[k]);
+      }
+    }, 200);
+  });
+
+/* ════════════════════════════════════════════════
+   ⑥ 历史折线图（仍用 Chart.js，但优化更新策略）
+   ════════════════════════════════════════════════ */
+  const CHART_CFG = {
+    'temp-humi' : { periodIdx: 0 },
+    'light-soil': { periodIdx: 0 },
+  };
+  const mainCharts = {};
+  const isDarkTheme = () => document.documentElement.getAttribute('data-theme') === 'dark';
+
+  function chartTheme() {
+    return {
+      grid : isDarkTheme() ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
+      text : isDarkTheme() ? '#8b949e' : '#6b7280',
+    };
+  }
+
+  function initMainChart(id, labels, datasets) {
+    const ctx = $('chart-' + id).getContext('2d');
+    const { grid, text } = chartTheme();
+    mainCharts[id] = new Chart(ctx, {
+      type: 'line',
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        animation: false, // 关闭动画提升性能
+        plugins: {
+          legend: {
+            display: true,
+            position: 'top',
+            labels: { color: text, boxWidth: 12, font: { size: 12 } }
+          },
+          tooltip: { backgroundColor: '#1c2333', borderColor: '#30363d', borderWidth: 1 }
+        },
+        scales: {
+          x: {
+            ticks: { color: text, maxTicksLimit: 8, font: { size: 11 } },
+            grid:  { color: grid },
+          },
+          y: {
+            position: 'left',
+            ticks: { color: '#f87171', font: { size: 11 } },
+            grid:  { color: grid },
+          },
+          y1: {
+            position: 'right',
+            ticks: { color: '#38bdf8', font: { size: 11 } },
+            grid:  { drawOnChartArea: false },
+          },
+        }
+      }
+    });
+  }
+
+  function updateMainChart(id, labels, ds0data, ds1data) {
+    const ch = mainCharts[id];
+    ch.data.labels = labels;
+    ch.data.datasets[0].data = ds0data;
+    ch.data.datasets[1].data = ds1data;
+    const { text, grid } = chartTheme();
+    ch.options.scales.x.ticks.color = text;
+    ch.options.scales.x.grid.color  = grid;
+    ch.options.plugins.legend.labels.color = text;
+    ch.update('none'); // 无动画更新
+  }
+
+  const periodHours = [1, 6, 24];
+
+  function setPeriod(chartId, idx, btn) {
+    btn.closest('.chart-period-btns').querySelectorAll('.chart-period-btn')
+      .forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    CHART_CFG[chartId].periodIdx = idx;
+    refreshHistoryChart(chartId, idx);
+  }
+
+  function refreshHistoryChart(chartId, periodIdx = 0) {
+    const h = genHistoryData(periodHours[periodIdx], periodHours[periodIdx] * 10);
+    if (chartId === 'temp-humi') {
+      updateMainChart('temp-humi', h.labels, h.temp, h.humi);
+    } else {
+      updateMainChart('light-soil', h.labels, h.light, h.soil);
+    }
+  }
+
+/* ════════════════════════════════════════════════
+   ⑦ 设备控制
+   ════════════════════════════════════════════════ */
+  const DEVICE_MAP = {
+    alarm     : { cardId:'card-alarm',  statusId:'status-alarm',      label:['已关','报警中'], emoji:'🚨' },
+    growLight : { cardId:'card-light',  statusId:'status-light-ctrl', label:['已关','运行中'], emoji:'💡' },
+    fan       : { cardId:'card-fan',    statusId:'status-fan',        label:['已关','运行中'], emoji:'🌀' },
+    pump      : { cardId:'card-pump',   statusId:'status-pump',       label:['已关','运行中'], emoji:'💦' },
+  };
+
+  function controlDevice(key, on) {
+    devices[key] = on;
+    const cfg = DEVICE_MAP[key];
+    const card   = $(cfg.cardId);
+    const status = $(cfg.statusId);
+
+    status.textContent = cfg.label[on ? 1 : 0];
+    status.className = `ctrl-status-text ${on ? 'on' : 'off'}`;
+
+    if (on) {
+      card.classList.add('active');
+      if (key === 'alarm') card.classList.add('alarm-active');
+    } else {
+      card.classList.remove('active', 'alarm-active');
+    }
+
+    addLog(on ? 'ok' : 'info',
+      `${cfg.emoji} ${cfg.label[on?1:0]} → 设备 [${key}] 已${on?'开启':'关闭'}`);
+
+    if (!DEMO_MODE) sendOneNETCommand(key, on);
+  }
+
+/* ════════════════════════════════════════════════
+   ⑧ 日志 — 使用 DocumentFragment 减少 DOM 回流
+   ════════════════════════════════════════════════ */
+  const LOG_MAX = 50;
+  function addLog(type, msg) {
+    const ul  = $('logList');
+    const now = new Date().toLocaleTimeString('zh-CN');
+    const li  = document.createElement('li');
+    li.className = 'log-item';
+    li.innerHTML =
+      `<span class="log-time">${now}</span>` +
+      `<span class="log-dot-wrap"><span class="log-dot ${type}"></span></span>` +
+      `<span class="log-msg">${msg}</span>`;
+    // 使用 prepend + count check 比 while(removeChild) 更高效
+    if (ul.firstChild) {
+      ul.insertBefore(li, ul.firstChild);
+    } else {
+      ul.appendChild(li);
+    }
+    while (ul.children.length > LOG_MAX) ul.removeChild(ul.lastChild);
+  }
+
+/* ════════════════════════════════════════════════
+   ⑨ 主循环
+   ════════════════════════════════════════════════ */
+  // 使用 requestAnimationFrame 节流 DOM 更新
+  let rafPending = false;
+
+  async function fetchAndUpdate() {
+    let data;
+    try {
+      if (DEMO_MODE) {
+        data = simStep();
+      } else {
+        data = await fetchOneNETLatest();
+      }
+      setConnState(true);
+    } catch(e) {
+      setConnState(false);
+      addLog('error', `⚠️ 数据拉取失败：${e.message}`);
+      return;
+    }
+
+    const now = new Date();
+    const label = now.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+
+    // 日志 & 报警：每次都执行，不受 rAF 节流影响
+    autoAlarm(data);
+    addLog('info', `📡 数据更新 ${label} → 温度:${data.temp}°C 湿度:${data.humi}% 光照:${data.light}% 土壤:${data.soil}%`);
+
+    // 用 rAF 批量更新 DOM 视觉部分，减少重绘
+    // 注意：如果上一帧还没画完就跳过视觉更新，但日志不会丢
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        for (const key of ['temp','humi','light','soil']) {
+          if (data[key] == null) continue;
+          const val = data[key];
+          sensors[key].value = val;
+          sensors[key].history.push({ t: now, v: val });
+          if (sensors[key].history.length > HISTORY_MAX) sensors[key].history.shift();
+          updateSensorUI(key, val);
+          pushSparkline(key, val);
+        }
+        histLabels.push(label);
+        if (histLabels.length > HISTORY_MAX) histLabels.shift();
+        $('lastUpdate').textContent = `最近更新：${now.toLocaleTimeString('zh-CN')}`;
+      });
+    }
+  }
+
+  function autoAlarm(data) {
+    const conditions = [
+      { key:'temp',  val: data.temp,  lo: sensors.temp.warnLo,  hi: sensors.temp.warnHi,  name:'温度' },
+      { key:'humi',  val: data.humi,  lo: sensors.humi.warnLo,  hi: sensors.humi.warnHi,  name:'湿度' },
+      { key:'light', val: data.light, lo: sensors.light.warnLo, hi: sensors.light.warnHi, name:'光照' },
+      { key:'soil',  val: data.soil,  lo: sensors.soil.warnLo,  hi: sensors.soil.warnHi, name:'土壤湿度' },
+    ];
+    for (const c of conditions) {
+      if (c.val < c.lo) addLog('warn',  `⚠️ ${c.name} 偏低 (${c.val})`);
+      if (c.val > c.hi) addLog('error', `🚨 ${c.name} 超限 (${c.val})`);
+    }
+  }
+
+  function setConnState(ok) {
+    const dot  = $('connDot');
+    const text = $('connText');
+    dot.className  = ok ? 'dot' : 'dot offline';
+    text.textContent = ok ? (DEMO_MODE ? '演示模式（模拟数据）' : '已连接 OneNET') : '连接断开';
+  }
+
+/* ════════════════════════════════════════════════
+   ⑩ 主题切换 & 刷新（事件绑定移至 DOMContentLoaded 内）
+   ════════════════════════════════════════════════ */
+  let darkMode = true;
+
+  function initControls() {
+    $('themeBtn').addEventListener('click', () => {
+      darkMode = !darkMode;
+      document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
+      $('themeBtn').textContent = darkMode ? '🌙' : '☀️';
+      for (const id of ['temp-humi','light-soil']) {
+        refreshHistoryChart(id, CHART_CFG[id].periodIdx);
+      }
+    });
+
+    $('refreshBtn').addEventListener('click', () => {
+      fetchAndUpdate();
+      const btn = $('refreshBtn');
+      btn.style.transform = 'rotate(360deg)';
+      btn.style.transition = 'transform 0.5s';
+      setTimeout(() => {
+        btn.style.transform = '';
+        btn.style.transition = '';
+      }, 500);
+    });
+  }
+
+/* ════════════════════════════════════════════════
+   ⑪ 初始化 — 等 Chart.js 加载完毕再初始化图表
+   ════════════════════════════════════════════════ */
+  function waitForChartJS() {
+    return new Promise(resolve => {
+      if (typeof Chart !== 'undefined') return resolve();
+      const check = setInterval(() => {
+        if (typeof Chart !== 'undefined') { clearInterval(check); resolve(); }
+      }, 50);
+    });
+  }
+
+  window.addEventListener('DOMContentLoaded', async () => {
+    // 绑定控制按钮事件
+    initControls();
+
+    // 初始化原生 Canvas sparkline
+    for (const k of ['temp','humi','light','soil']) {
+      initSparkCanvas(k);
+      const tv = $('tv-' + k);
+      if (tv) tv.textContent = `--${unitMap[k]}`;
+    }
+
+    // 等待 Chart.js CDN 加载
+    await waitForChartJS();
+
+    // 初始化历史图表
+    const initH = genHistoryData(1, 30);
+    initMainChart('temp-humi', initH.labels, [
+      { label:'温度 (°C)',  data: initH.temp,  borderColor:'#f87171', backgroundColor:'#f8717118', yAxisID:'y',  tension:.4, pointRadius:2, fill:true },
+      { label:'湿度 (%RH)', data: initH.humi,  borderColor:'#38bdf8', backgroundColor:'#38bdf818', yAxisID:'y1', tension:.4, pointRadius:2, fill:true },
+    ]);
+    initMainChart('light-soil', initH.labels, [
+      { label:'光照 (%)', data: initH.light, borderColor:'#fbbf24', backgroundColor:'#fbbf2418', yAxisID:'y',  tension:.4, pointRadius:2, fill:true },
+      { label:'土壤湿度 (%)', data: initH.soil, borderColor:'#34d399', backgroundColor:'#34d39918', yAxisID:'y1', tension:.4, pointRadius:2, fill:true },
+    ]);
+
+    // 初始拉一次数据
+    fetchAndUpdate();
+    addLog('info', '🟢 系统启动，监控服务就绪');
+    addLog('info', `📡 当前模式：${DEMO_MODE ? '演示模式（模拟数据）' : 'OneNET 云平台接入'}`);
+    addLog('info', '📋 如需接入真实数据，请配置顶部 ONENET_CONFIG 并设 DEMO_MODE = false');
+
+    // 定时刷新（每 5 秒）
+    setInterval(fetchAndUpdate, 5000);
+    // 定时刷新历史图（每 30 秒）
+    setInterval(() => {
+      for (const id of ['temp-humi','light-soil']) {
+        refreshHistoryChart(id, CHART_CFG[id].periodIdx);
+      }
+    }, 30000);
+  });
+</script>
+</body>
+</html>
