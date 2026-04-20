@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -9,9 +9,10 @@
   <!-- 主题色 -->
   <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)" />
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-  <title>🌱 STM32 智能大棚监控系统</title>
+  <title>🌱 STM32 智能蔬菜监测系统</title>
   <!-- Chart.js (仅用于历史图表，sparkline 用原生 Canvas) -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5.0.3/dist/mqtt.min.js"></script>
   <style>
     /* ══════════════════════════════════════════
        CSS 变量 & 主题
@@ -545,7 +546,7 @@
 <header class="topbar">
   <div class="topbar-brand">
     <div class="logo">🌱</div>
-    STM32 智能大棚监控系统
+    STM32 智能蔬菜监测系统
   </div>
   <div class="topbar-right">
     <div class="status-dot">
@@ -553,7 +554,7 @@
       <span id="connText">已连接 OneNET</span>
     </div>
     <span class="last-update" id="lastUpdate">更新中…</span>
-    <button class="btn-icon" id="themeBtn" title="切换主题">🌙</button>
+    <button class="btn-icon" id="themeBtn" title="切换主题">☀️</button>
     <button class="btn-icon" id="refreshBtn" title="立即刷新">🔄</button>
   </div>
 </header>
@@ -755,9 +756,9 @@
       <div class="chart-card-header">
         <div class="chart-title">🌡️ 温度 & 💧 湿度</div>
         <div class="chart-period-btns">
-          <button class="chart-period-btn active" onclick="setPeriod('temp-humi',0,this)">1h</button>
-          <button class="chart-period-btn" onclick="setPeriod('temp-humi',1,this)">6h</button>
-          <button class="chart-period-btn" onclick="setPeriod('temp-humi',2,this)">24h</button>
+          <button class="chart-period-btn" onclick="setPeriod('temp-humi',0,this)">24h</button>
+          <button class="chart-period-btn" onclick="setPeriod('temp-humi',1,this)">3天</button>
+          <button class="chart-period-btn active" onclick="setPeriod('temp-humi',2,this)">7天</button>
         </div>
       </div>
       <div class="chart-wrap"><canvas id="chart-temp-humi"></canvas></div>
@@ -767,9 +768,9 @@
       <div class="chart-card-header">
         <div class="chart-title">☀️ 光照 & 🌱 土壤湿度</div>
         <div class="chart-period-btns">
-          <button class="chart-period-btn active" onclick="setPeriod('light-soil',0,this)">1h</button>
-          <button class="chart-period-btn" onclick="setPeriod('light-soil',1,this)">6h</button>
-          <button class="chart-period-btn" onclick="setPeriod('light-soil',2,this)">24h</button>
+          <button class="chart-period-btn" onclick="setPeriod('light-soil',0,this)">24h</button>
+          <button class="chart-period-btn" onclick="setPeriod('light-soil',1,this)">3天</button>
+          <button class="chart-period-btn active" onclick="setPeriod('light-soil',2,this)">7天</button>
         </div>
       </div>
       <div class="chart-wrap"><canvas id="chart-light-soil"></canvas></div>
@@ -791,67 +792,176 @@
    ① OneNET 云平台接口配置
    ════════════════════════════════════════════════ */
   const ONENET_CONFIG = {
-    BASE_URL   : 'https://api.heclouds.com',
-    PRODUCT_ID : 'YOUR_PRODUCT_ID',
-    DEVICE_ID  : 'YOUR_DEVICE_ID',
-    API_KEY    : 'YOUR_API_KEY',
-    DATASTREAM : {
+    PRODUCT_ID : 'rX11D2Y9CB',
+    DEVICE_ID  : 'GreenHouse_01',
+    DEVICE_NAME: 'GreenHouse_01',
+    // 新版 OneNET Studio API Token（设备级 Token）
+    TOKEN      : 'version=2018-10-31&res=products%2FrX11D2Y9CB%2Fdevices%2FGreenHouse_01&et=1893456000&method=sha1&sign=oG5wHectgXAXyQazxz5R8aTntrE%3D',
+    // 物模型属性映射
+    PROPERTIES : {
       temp  : 'temperature',
       humi  : 'humidity',
       light : 'light',
-      soil  : 'soil_humidity',
+      soil  : 'soil',
     },
-    CMD_TOPIC  : '$sys/{productId}/{deviceId}/cmd/request/',
   };
 
+  // 获取 OneNET 最新设备属性（新版物模型 API）
   async function fetchOneNETLatest() {
-    const { BASE_URL, PRODUCT_ID, DEVICE_ID, API_KEY, DATASTREAM } = ONENET_CONFIG;
-    const streams = Object.values(DATASTREAM).join(',');
-    const url = `${BASE_URL}/devices/${DEVICE_ID}/datapoints?datastream_id=${streams}&limit=1`;
-    const res = await fetch(url, { headers: { 'api-key': API_KEY } });
-    if (!res.ok) throw new Error(`OneNET HTTP ${res.status}`);
+    const { PRODUCT_ID, DEVICE_NAME, TOKEN, PROPERTIES } = ONENET_CONFIG;
+    const url = `https://iot-api.heclouds.com/thingmodel/query-device-property?product_id=${PRODUCT_ID}&device_name=${DEVICE_NAME}`;
+    
+    const res = await fetch(url, {
+      headers: { 'authorization': TOKEN }
+    });
+    
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${errText}`);
+    }
+    
     const json = await res.json();
+    if (json.code !== 0) {
+      throw new Error(`API 错误: ${json.msg || json.code}`);
+    }
+    
+    // 解析物模型属性
     const result = {};
-    for (const ds of (json?.data?.datastreams || [])) {
-      const key = Object.entries(DATASTREAM).find(([,v])=>v===ds.id)?.[0];
-      if (key && ds.datapoints?.length) {
-        result[key] = ds.datapoints[0].value;
+    const propMap = Object.fromEntries(Object.entries(PROPERTIES).map(([k, v]) => [v, k]));
+    
+    for (const item of (json.data || [])) {
+      const key = propMap[item.identifier];
+      if (key && item.value !== undefined) {
+        result[key] = parseFloat(item.value);
       }
     }
+    
     return result;
   }
 
-  async function fetchOneNETHistory(stream, startISO, endISO, limit = 60) {
-    const { BASE_URL, DEVICE_ID, API_KEY, DATASTREAM } = ONENET_CONFIG;
-    const dsId = DATASTREAM[stream];
-    const url  = `${BASE_URL}/devices/${DEVICE_ID}/datapoints?datastream_id=${dsId}`
-               + `&start=${startISO}&end=${endISO}&limit=${limit}`;
-    const res  = await fetch(url, { headers: { 'api-key': API_KEY } });
-    if (!res.ok) throw new Error(`OneNET HTTP ${res.status}`);
+  // 查询单个属性的历史数据
+  async function fetchPropertyHistory(identifier, startTime, endTime, limit = 100) {
+    const { PRODUCT_ID, DEVICE_NAME, TOKEN } = ONENET_CONFIG;
+    const url = `https://iot-api.heclouds.com/thingmodel/query-device-property-history?` +
+                `product_id=${PRODUCT_ID}&device_name=${DEVICE_NAME}&identifier=${identifier}` +
+                `&start_time=${startTime}&end_time=${endTime}&limit=${limit}`;
+    
+    const res = await fetch(url, { headers: { 'authorization': TOKEN } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    
     const json = await res.json();
-    return (json?.data?.datastreams?.[0]?.datapoints || []).reverse();
+    if (json.code !== 0) throw new Error(`API ${json.code}: ${json.msg}`);
+    
+    // 返回 [{ time: 1775xxx, value: "35" }, ...]
+    return json.data?.list || [];
   }
 
+  // 历史数据查询（合并 4 个属性）
+  async function fetchOneNETHistory(hours = 1) {
+    const { PROPERTIES } = ONENET_CONFIG;
+    const endTime = Date.now();
+    const startTime = endTime - hours * 60 * 60 * 1000;
+    
+    // 同时查询 4 个属性
+    const identifiers = {
+      temp: PROPERTIES.temp,
+      humi: PROPERTIES.humi,
+      light: PROPERTIES.light,
+      soil: PROPERTIES.soil,
+    };
+    
+    const results = await Promise.all([
+      fetchPropertyHistory(identifiers.temp, startTime, endTime),
+      fetchPropertyHistory(identifiers.humi, startTime, endTime),
+      fetchPropertyHistory(identifiers.light, startTime, endTime),
+      fetchPropertyHistory(identifiers.soil, startTime, endTime),
+    ]);
+    
+    // 合并所有时间点
+    const timeMap = new Map();
+    
+    const addToMap = (list, key) => {
+      for (const item of list) {
+        const time = item.time;
+        if (!timeMap.has(time)) {
+          timeMap.set(time, { time, temp: null, humi: null, light: null, soil: null });
+        }
+        timeMap.get(time)[key] = parseFloat(item.value);
+      }
+    };
+    
+    addToMap(results[0], 'temp');
+    addToMap(results[1], 'humi');
+    addToMap(results[2], 'light');
+    addToMap(results[3], 'soil');
+    
+    // 按时间排序
+    const sorted = Array.from(timeMap.values()).sort((a, b) => a.time - b.time);
+    addLog('info', `📊 历史数据加载：共 ${sorted.length} 条记录（时间跨度 ${hours}h）`);
+    
+    // 如果没有数据，抛出错误走兜底
+    if (sorted.length === 0) throw new Error('该时间段无历史数据');
+    
+    // 转换为图表需要的格式
+    return {
+      labels: sorted.map(d => new Date(d.time).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })),
+      temp: sorted.map(d => d.temp),
+      humi: sorted.map(d => d.humi),
+      light: sorted.map(d => d.light),
+      soil: sorted.map(d => d.soil),
+    };
+  }
+
+  // 下发设备属性设置（新版物模型 API）
   async function sendOneNETCommand(deviceKey, on) {
-    const { BASE_URL, DEVICE_ID, API_KEY } = ONENET_CONFIG;
-    const url = `${BASE_URL}/cmds?device_id=${DEVICE_ID}&timeout=3`;
-    const body = JSON.stringify({ [deviceKey]: on ? 1 : 0 });
+    const { PRODUCT_ID, DEVICE_NAME, TOKEN } = ONENET_CONFIG;
+    const url = 'https://iot-api.heclouds.com/thingmodel/set-device-property';
+    
+    // 属性名映射
+    const propMap = {
+      alarm: 'beep_stat',
+      growLight: 'light_stat',
+      fan: 'fan_stat',
+      pump: 'pump_stat',
+    };
+    const propName = propMap[deviceKey] || deviceKey;
+    
+    const body = JSON.stringify({
+      product_id: PRODUCT_ID,
+      device_name: DEVICE_NAME,
+      params: { [propName]: on ? 1 : 0 }
+    });
+    
     try {
       const res = await fetch(url, {
-        method : 'POST',
-        headers: { 'api-key': API_KEY, 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: {
+          'authorization': TOKEN,
+          'Content-Type': 'application/json'
+        },
         body
       });
-      if (!res.ok) throw new Error(`OneNET CMD HTTP ${res.status}`);
+      
+      if (!res.ok) {
+        const err = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}: ${err}`);
+      }
+      
+      const json = await res.json();
+      if (json.code !== 0) {
+        throw new Error(`API 错误: ${json.msg || json.code}`);
+      }
+      
+      addLog('success', `✅ 命令已下发: ${propName}=${on ? 1 : 0}`);
     } catch (e) {
-      console.warn('[OneNET] 命令下发失败（可能是演示模式）:', e.message);
+      addLog('error', `❌ 命令下发失败: ${e.message}`);
     }
   }
 
 /* ════════════════════════════════════════════════
    ② 数据状态与历史存储
    ════════════════════════════════════════════════ */
-  const DEMO_MODE = true;
+  const DEMO_MODE = false;
   const HISTORY_MAX = 60;
 
   const sensors = {
@@ -1068,8 +1178,8 @@
    ⑥ 历史折线图（仍用 Chart.js，但优化更新策略）
    ════════════════════════════════════════════════ */
   const CHART_CFG = {
-    'temp-humi' : { periodIdx: 0 },
-    'light-soil': { periodIdx: 0 },
+    'temp-humi' : { periodIdx: 2 },  // 默认 7 天，确保能查到历史数据
+    'light-soil': { periodIdx: 2 },
   };
   const mainCharts = {};
   const isDarkTheme = () => document.documentElement.getAttribute('data-theme') === 'dark';
@@ -1132,7 +1242,7 @@
     ch.update('none'); // 无动画更新
   }
 
-  const periodHours = [1, 6, 24];
+  const periodHours = [24, 72, 168]; // 24h / 3天 / 7天
 
   function setPeriod(chartId, idx, btn) {
     btn.closest('.chart-period-btns').querySelectorAll('.chart-period-btn')
@@ -1142,12 +1252,26 @@
     refreshHistoryChart(chartId, idx);
   }
 
-  function refreshHistoryChart(chartId, periodIdx = 0) {
-    const h = genHistoryData(periodHours[periodIdx], periodHours[periodIdx] * 10);
-    if (chartId === 'temp-humi') {
-      updateMainChart('temp-humi', h.labels, h.temp, h.humi);
-    } else {
-      updateMainChart('light-soil', h.labels, h.light, h.soil);
+  async function refreshHistoryChart(chartId, periodIdx = 0) {
+    try {
+      const hours = periodHours[periodIdx];
+      const h = await fetchOneNETHistory(hours);
+      
+      if (chartId === 'temp-humi') {
+        updateMainChart('temp-humi', h.labels, h.temp, h.humi);
+      } else {
+        updateMainChart('light-soil', h.labels, h.light, h.soil);
+      }
+    } catch (e) {
+      console.warn('历史数据加载失败:', e.message);
+      addLog('warn', `⚠️ 历史数据加载失败(${chartId}): ${e.message}，使用模拟数据`);
+      // 失败时用模拟数据兜底
+      const h = genHistoryData(periodHours[periodIdx], periodHours[periodIdx] * 10);
+      if (chartId === 'temp-humi') {
+        updateMainChart('temp-humi', h.labels, h.temp, h.humi);
+      } else {
+        updateMainChart('light-soil', h.labels, h.light, h.soil);
+      }
     }
   }
 
@@ -1278,7 +1402,7 @@
 /* ════════════════════════════════════════════════
    ⑩ 主题切换 & 刷新（事件绑定移至 DOMContentLoaded 内）
    ════════════════════════════════════════════════ */
-  let darkMode = true;
+  let darkMode = false;
 
   function initControls() {
     $('themeBtn').addEventListener('click', () => {
@@ -1328,7 +1452,13 @@
     // 等待 Chart.js CDN 加载
     await waitForChartJS();
 
+    // 非演示模式：首次拉取 OneNET 数据
+    if (!DEMO_MODE) {
+      addLog('info', '🔌 正在连接 OneNET...');
+    }
+
     // 初始化历史图表
+    // 初始化图表（先用模拟数据，然后加载真实数据）
     const initH = genHistoryData(1, 30);
     initMainChart('temp-humi', initH.labels, [
       { label:'温度 (°C)',  data: initH.temp,  borderColor:'#f87171', backgroundColor:'#f8717118', yAxisID:'y',  tension:.4, pointRadius:2, fill:true },
@@ -1339,11 +1469,16 @@
       { label:'土壤湿度 (%)', data: initH.soil, borderColor:'#34d399', backgroundColor:'#34d39918', yAxisID:'y1', tension:.4, pointRadius:2, fill:true },
     ]);
 
-    // 初始拉一次数据
+    // 加载真实历史数据（非演示模式，默认查 7 天）
+    if (!DEMO_MODE) {
+      refreshHistoryChart('temp-humi', 2);
+      refreshHistoryChart('light-soil', 2);
+    }
+
+    // 初始拉一次实时数据
     fetchAndUpdate();
     addLog('info', '🟢 系统启动，监控服务就绪');
     addLog('info', `📡 当前模式：${DEMO_MODE ? '演示模式（模拟数据）' : 'OneNET 云平台接入'}`);
-    addLog('info', '📋 如需接入真实数据，请配置顶部 ONENET_CONFIG 并设 DEMO_MODE = false');
 
     // 定时刷新（每 5 秒）
     setInterval(fetchAndUpdate, 5000);
